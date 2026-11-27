@@ -45,16 +45,47 @@ class PosOrder(models.Model):
         default=False,
     )
 
+    # Estados en los que el comprobante ya salió hacia SUNAT (o ya tiene
+    # respuesta). Anular internamente en esos estados deja a Odoo y a SUNAT
+    # con información distinta: para SUNAT el comprobante seguiría vigente.
+    SUNAT_ESTADOS_ENVIADOS = (
+        "aceptado",
+        "accepted",
+        "rc_enviado",
+        "respuesta_sunat",
+        "observado",
+        "pendiente_verificacion",
+        "baja_enviada",
+        "baja_aceptada",
+    )
+
+    def _check_anulable_sunat(self):
+        """Solo permite la anulación interna si el comprobante nunca fue
+        informado a SUNAT (ni individualmente ni dentro de un resumen)."""
+        self.ensure_one()
+
+        sunat_state = getattr(self, "sunat_state", False) or ""
+        en_resumen = bool(getattr(self, "sunat_rc_batch_id", False))
+        con_cdr_aceptado = (getattr(self, "sunat_cdr_code", False) or "") == "0"
+
+        if sunat_state in self.SUNAT_ESTADOS_ENVIADOS or en_resumen or con_cdr_aceptado:
+            numero = getattr(self, "sunat_document_number", False) or self.name
+            raise UserError(
+                "No se puede anular internamente %s porque ya fue informado "
+                "a SUNAT (estado: %s%s).\n\n"
+                "Para anularlo corresponde emitir una Comunicación de Baja "
+                "o una Nota de Crédito."
+                % (
+                    numero,
+                    sunat_state or "sin estado",
+                    ", incluido en un Resumen Diario" if en_resumen else "",
+                )
+            )
+
     def action_anular_venta(self):
         self.ensure_one()
 
-        sunat_state = getattr(self, "sunat_state", False)
-
-        if sunat_state in ["aceptado", "accepted"]:
-            raise UserError(
-                "No se puede anular este documento porque ya fue enviado o aceptado por SUNAT. "
-                "Debe manejarse con nota de crédito."
-            )
+        self._check_anulable_sunat()
 
         return {
             "type": "ir.actions.act_window",
@@ -73,13 +104,9 @@ class PosOrder(models.Model):
         if self.venta_anulada:
             raise UserError("Esta venta ya fue anulada anteriormente.")
 
-        sunat_state = getattr(self, "sunat_state", False)
-
-        if sunat_state in ["aceptado", "accepted"]:
-            raise UserError(
-                "No se puede anular este documento porque ya fue enviado o aceptado por SUNAT. "
-                "Debe manejarse con nota de crédito."
-            )
+        # Se vuelve a validar al confirmar: entre abrir el asistente y
+        # confirmar, el resumen diario pudo haber enviado el comprobante.
+        self._check_anulable_sunat()
 
         if not self.payment_ids:
             raise UserError("La venta no tiene pagos registrados para reversar.")
