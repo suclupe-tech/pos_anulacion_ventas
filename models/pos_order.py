@@ -177,7 +177,10 @@ class PosOrder(models.Model):
                     "name": "Anulación de venta %s - %s"
                     % (self.name, original_payment.payment_method_id.name),
                     "pos_order_id": refund_order.id,
-                    "amount": -abs(original_payment.amount),
+                    # Inverso exacto de cada pago, conservando su signo: con
+                    # -abs() un pago negativo (vuelto mal registrado) se volvía
+                    # a restar y la reversa no cuadraba con el total.
+                    "amount": -original_payment.amount,
                     "payment_date": fields.Datetime.now(),
                     "payment_method_id": original_payment.payment_method_id.id,
                     "session_id": session_refund.id,
